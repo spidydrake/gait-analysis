@@ -6,7 +6,14 @@
   "model_complexity": 1,
   "min_detection_confidence": 0.5,
   "min_tracking_confidence": 0.5,
+  "flip_camera": true,
   "no_display": false,
   "output": null,
-  "log_csv": null
+  "log_csv": null,
+  "circle_radius": 14,
+  "circle_weight": 1.5,
+  "circle_gravity": 100.0,
+  "circle_bounciness": 0.72,
+  "hand_interaction_radius": 36,
+  "hand_push_strength": 1650.0
 }
