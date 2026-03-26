@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import math
 import sys
 import time
 from dataclasses import dataclass
@@ -165,6 +166,9 @@ class PoseTracker:
         self._frame_index = 0
         self._last_frame_time: Optional[float] = None
         self._fps = 0.0
+        self._target_radius = 14
+        self._target_center: Optional[tuple[int, int]] = None
+        self._target_grabbed = False
 
     def _open_capture(self) -> cv2.VideoCapture:
         capture = cv2.VideoCapture(self.config.source)
@@ -204,6 +208,47 @@ class PoseTracker:
                 self._fps = 1.0 / elapsed
         self._last_frame_time = now
 
+    def _get_right_hand_position(self, landmarks, frame_shape) -> Optional[tuple[int, int]]:
+        frame_height, frame_width = frame_shape[:2]
+        landmark_order = (
+            self._mp_pose.PoseLandmark.RIGHT_INDEX,
+            self._mp_pose.PoseLandmark.RIGHT_WRIST,
+        )
+        for landmark_id in landmark_order:
+            landmark = landmarks[landmark_id]
+            if getattr(landmark, "visibility", 1.0) < 0.5:
+                continue
+            x = int(landmark.x * frame_width)
+            y = int(landmark.y * frame_height)
+            if 0 <= x < frame_width and 0 <= y < frame_height:
+                return x, y
+        return None
+
+    def _update_target_circle(self, hand_position: Optional[tuple[int, int]], frame_shape) -> None:
+        frame_height, frame_width = frame_shape[:2]
+        if self._target_center is None:
+            self._target_center = (frame_width // 2, frame_height // 2)
+
+        if hand_position is None:
+            self._target_grabbed = False
+            return
+
+        if not self._target_grabbed:
+            distance = math.dist(hand_position, self._target_center)
+            if distance <= self._target_radius + 18:
+                self._target_grabbed = True
+
+        if self._target_grabbed:
+            x = max(self._target_radius, min(frame_width - self._target_radius, hand_position[0]))
+            y = max(self._target_radius, min(frame_height - self._target_radius, hand_position[1]))
+            self._target_center = (x, y)
+
+    def _draw_target_circle(self, frame) -> None:
+        if self._target_center is None:
+            return
+        cv2.circle(frame, self._target_center, self._target_radius, (0, 255, 0), -1)
+        cv2.circle(frame, self._target_center, self._target_radius + 2, (255, 255, 255), 1)
+
     def _draw_overlay(self, frame, tracked: bool) -> None:
         status = "Tracking" if tracked else "No pose detected"
         color = (0, 220, 0) if tracked else (0, 0, 255)
@@ -233,6 +278,8 @@ class PoseTracker:
             tracked = result.pose_landmarks is not None
 
             if tracked:
+                hand_position = self._get_right_hand_position(result.pose_landmarks.landmark, frame.shape)
+                self._update_target_circle(hand_position, frame.shape)
                 self._drawing.draw_landmarks(
                     frame,
                     result.pose_landmarks,
@@ -246,7 +293,10 @@ class PoseTracker:
                         timestamp=now,
                         landmarks=result.pose_landmarks.landmark,
                     )
+            else:
+                self._update_target_circle(None, frame.shape)
 
+            self._draw_target_circle(frame)
             self._draw_overlay(frame, tracked=tracked)
 
             if self._video_writer is not None:
