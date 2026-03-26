@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+
+logs/
+output/
+
+models/
+path/
+*.pt
+*.task
+*.caffemodel

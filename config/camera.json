@@ -1,0 +1,12 @@
+{
+  "source": 1,
+  "width": 1280,
+  "height": 720,
+  "fps": 30,
+  "model_complexity": 1,
+  "min_detection_confidence": 0.5,
+  "min_tracking_confidence": 0.5,
+  "no_display": false,
+  "output": null,
+  "log_csv": null
+}
