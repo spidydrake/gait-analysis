@@ -9,7 +9,6 @@
   "flip_camera": true,
   "no_display": false,
   "output": null,
-  "log_csv": null,
   "circle_radius": 14,
   "circle_weight": 1.5,
   "circle_gravity": 100.0,

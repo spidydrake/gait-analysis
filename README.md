@@ -28,10 +28,16 @@ You can also point to a different config file:
 python src/test.py --config config\camera.json
 ```
 
-## Save annotated output and landmark CSV
+## Save annotated output
 
 ```powershell
-python src/test.py --output output\pose_tracking.mp4 --log-csv logs\pose_landmarks.csv
+python src/test.py --output output\pose_tracking.mp4
 ```
+
+## Extend controls
+
+Runtime orchestration now lives in [src/pose_tracker/app.py](/c:/Users/spidy/Documents/visual%20studio%20code/gait%20analysis/src/pose_tracker/app.py), pose estimation in [src/pose_tracker/pose.py](/c:/Users/spidy/Documents/visual%20studio%20code/gait%20analysis/src/pose_tracker/pose.py), config loading in [src/pose_tracker/config.py](/c:/Users/spidy/Documents/visual%20studio%20code/gait%20analysis/src/pose_tracker/config.py), and interactive controls in [src/pose_tracker/controls](/c:/Users/spidy/Documents/visual%20studio%20code/gait%20analysis/src/pose_tracker/controls).
+
+To add a new future control, implement the control in `src/pose_tracker/controls/` and register it in `src/pose_tracker/controls/__init__.py` without changing the main app loop.
 
 Press `Q` or `Esc` to stop the preview window.
