@@ -3,7 +3,6 @@ from __future__ import annotations
 import argparse
 import csv
 import json
-import platform
 import sys
 import time
 from dataclasses import dataclass
@@ -12,7 +11,6 @@ from typing import Any, Optional, TextIO, Union
 
 import cv2
 import mediapipe as mp
-from mediapipe.framework.formats import landmark_pb2
 
 
 POSE_LANDMARK_NAMES = tuple(mp.solutions.pose.PoseLandmark.__members__.keys())
@@ -22,11 +20,6 @@ DEFAULTS = {
     "width": 1280,
     "height": 720,
     "fps": 30,
-    "compute_device": "cpu",
-    "backend": "solutions",
-    "delegate": "cpu",
-    "model_path": None,
-    "gpu_fallback_to_cpu": True,
     "model_complexity": 1,
     "min_detection_confidence": 0.5,
     "min_tracking_confidence": 0.5,
@@ -63,6 +56,41 @@ def load_config_file(path: Path) -> dict[str, Any]:
     return data
 
 
+def build_runtime_config(args: argparse.Namespace) -> TrackerConfig:
+    config_path = Path(args.config)
+    file_config = load_config_file(config_path)
+    merged = DEFAULTS | file_config
+
+    overrides = {
+        "source": args.source,
+        "width": args.width,
+        "height": args.height,
+        "fps": args.fps,
+        "model_complexity": args.model_complexity,
+        "min_detection_confidence": args.min_detection_confidence,
+        "min_tracking_confidence": args.min_tracking_confidence,
+        "no_display": args.no_display,
+        "output": args.output,
+        "log_csv": args.log_csv,
+    }
+    for key, value in overrides.items():
+        if value is not None:
+            merged[key] = value
+
+    return TrackerConfig(
+        source=normalize_source(merged["source"]),
+        width=int(merged["width"]),
+        height=int(merged["height"]),
+        fps=int(merged["fps"]),
+        model_complexity=int(merged["model_complexity"]),
+        min_detection_confidence=float(merged["min_detection_confidence"]),
+        min_tracking_confidence=float(merged["min_tracking_confidence"]),
+        no_display=bool(merged["no_display"]),
+        output=normalize_path(merged["output"]),
+        log_csv=normalize_path(merged["log_csv"]),
+    )
+
+
 def build_csv_header() -> list[str]:
     header = ["timestamp", "frame", "fps"]
     for name in POSE_LANDMARK_NAMES:
@@ -84,77 +112,12 @@ class TrackerConfig:
     width: int
     height: int
     fps: int
-    compute_device: str
-    backend: str
-    delegate: str
-    model_path: Optional[Path]
-    gpu_fallback_to_cpu: bool
     model_complexity: int
     min_detection_confidence: float
     min_tracking_confidence: float
     no_display: bool
     output: Optional[Path]
     log_csv: Optional[Path]
-
-
-def build_runtime_config(args: argparse.Namespace) -> TrackerConfig:
-    config_path = Path(args.config)
-    file_config = load_config_file(config_path)
-    merged = DEFAULTS | file_config
-
-    overrides = {
-        "source": args.source,
-        "width": args.width,
-        "height": args.height,
-        "fps": args.fps,
-        "compute_device": args.compute_device,
-        "backend": args.backend,
-        "delegate": args.delegate,
-        "model_path": args.model_path,
-        "model_complexity": args.model_complexity,
-        "min_detection_confidence": args.min_detection_confidence,
-        "min_tracking_confidence": args.min_tracking_confidence,
-        "output": args.output,
-        "log_csv": args.log_csv,
-    }
-    for key, value in overrides.items():
-        if value is not None:
-            merged[key] = value
-
-    if args.no_display is not None:
-        merged["no_display"] = args.no_display
-    if args.gpu_fallback_to_cpu is not None:
-        merged["gpu_fallback_to_cpu"] = args.gpu_fallback_to_cpu
-
-    compute_device = str(merged["compute_device"]).lower()
-    if compute_device not in {"cpu", "gpu"}:
-        raise ValueError("compute_device must be 'cpu' or 'gpu'")
-
-    if args.backend is None and args.delegate is None:
-        if compute_device == "gpu":
-            merged["backend"] = "tasks"
-            merged["delegate"] = "gpu"
-        else:
-            merged["backend"] = "solutions"
-            merged["delegate"] = "cpu"
-
-    return TrackerConfig(
-        source=normalize_source(merged["source"]),
-        width=int(merged["width"]),
-        height=int(merged["height"]),
-        fps=int(merged["fps"]),
-        compute_device=compute_device,
-        backend=str(merged["backend"]).lower(),
-        delegate=str(merged["delegate"]).lower(),
-        model_path=normalize_path(merged["model_path"]),
-        gpu_fallback_to_cpu=bool(merged["gpu_fallback_to_cpu"]),
-        model_complexity=int(merged["model_complexity"]),
-        min_detection_confidence=float(merged["min_detection_confidence"]),
-        min_tracking_confidence=float(merged["min_tracking_confidence"]),
-        no_display=bool(merged["no_display"]),
-        output=normalize_path(merged["output"]),
-        log_csv=normalize_path(merged["log_csv"]),
-    )
 
 
 class CsvLogger:
@@ -175,120 +138,25 @@ class CsvLogger:
             row[f"{key}_x"] = landmark.x
             row[f"{key}_y"] = landmark.y
             row[f"{key}_z"] = landmark.z
-            row[f"{key}_visibility"] = getattr(landmark, "visibility", 0.0)
+            row[f"{key}_visibility"] = landmark.visibility
         self._writer.writerow(row)
 
     def close(self) -> None:
         self._file.close()
 
 
-class PoseBackend:
-    def __init__(self, config: TrackerConfig) -> None:
-        self.config = config
-        self.backend = config.backend
-        self.delegate = config.delegate
-        self.actual_backend = self.backend
-        self.actual_delegate = self.delegate
-        self._solutions_pose = None
-        self._tasks_landmarker = None
-        self._mp_pose = mp.solutions.pose
-
-        if self.backend == "tasks":
-            self._init_tasks_backend()
-        elif self.backend == "solutions":
-            self._init_solutions_backend()
-        else:
-            raise ValueError("backend must be 'solutions' or 'tasks'")
-
-    def _init_solutions_backend(self) -> None:
-        self.actual_backend = "solutions"
-        self.actual_delegate = "cpu"
-        self._solutions_pose = self._mp_pose.Pose(
-            static_image_mode=False,
-            model_complexity=self.config.model_complexity,
-            smooth_landmarks=True,
-            enable_segmentation=False,
-            min_detection_confidence=self.config.min_detection_confidence,
-            min_tracking_confidence=self.config.min_tracking_confidence,
-        )
-
-    def _init_tasks_backend(self) -> None:
-        if not self.config.model_path:
-            raise ValueError("model_path is required when backend='tasks'")
-        if not self.config.model_path.exists():
-            raise ValueError(f"MediaPipe task model not found: {self.config.model_path}")
-
-        from mediapipe.tasks.python import vision
-        from mediapipe.tasks.python.core import base_options
-
-        requested_delegate = self.delegate
-        actual_delegate = requested_delegate
-        if requested_delegate == "gpu" and platform.system() == "Windows":
-            if self.config.gpu_fallback_to_cpu:
-                actual_delegate = "cpu"
-            else:
-                raise RuntimeError("MediaPipe GPU delegate is not supported on Windows.")
-
-        delegate_map = {
-            "cpu": base_options.BaseOptions.Delegate.CPU,
-            "gpu": base_options.BaseOptions.Delegate.GPU,
-        }
-        if actual_delegate not in delegate_map:
-            raise ValueError("delegate must be 'cpu' or 'gpu'")
-
-        base_opts = base_options.BaseOptions(
-            model_asset_path=str(self.config.model_path),
-            delegate=delegate_map[actual_delegate],
-        )
-        options = vision.PoseLandmarkerOptions(
-            base_options=base_opts,
-            running_mode=vision.RunningMode.VIDEO,
-            num_poses=1,
-            min_pose_detection_confidence=self.config.min_detection_confidence,
-            min_pose_presence_confidence=self.config.min_tracking_confidence,
-            min_tracking_confidence=self.config.min_tracking_confidence,
-        )
-        self._tasks_landmarker = vision.PoseLandmarker.create_from_options(options)
-        self.actual_backend = "tasks"
-        self.actual_delegate = actual_delegate
-
-    def process(self, frame, timestamp_ms: int):
-        if self.actual_backend == "tasks":
-            rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-            mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
-            result = self._tasks_landmarker.detect_for_video(mp_image, timestamp_ms)
-            if not result.pose_landmarks:
-                return None, None
-            landmarks = result.pose_landmarks[0]
-            draw_landmarks = landmark_pb2.NormalizedLandmarkList()
-            for landmark in landmarks:
-                draw_landmarks.landmark.add(
-                    x=landmark.x,
-                    y=landmark.y,
-                    z=landmark.z,
-                    visibility=getattr(landmark, "visibility", 0.0),
-                    presence=getattr(landmark, "presence", 0.0),
-                )
-            return landmarks, draw_landmarks
-
-        rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-        result = self._solutions_pose.process(rgb)
-        if not result.pose_landmarks:
-            return None, None
-        return result.pose_landmarks.landmark, result.pose_landmarks
-
-    def close(self) -> None:
-        if self._tasks_landmarker is not None:
-            self._tasks_landmarker.close()
-        if self._solutions_pose is not None:
-            self._solutions_pose.close()
-
-
 class PoseTracker:
     def __init__(self, config: TrackerConfig) -> None:
         self.config = config
-        self._backend = PoseBackend(config)
         self._mp_pose = mp.solutions.pose
+        self._pose = self._mp_pose.Pose(
+            static_image_mode=False,
+            model_complexity=config.model_complexity,
+            smooth_landmarks=True,
+            enable_segmentation=False,
+            min_detection_confidence=config.min_detection_confidence,
+            min_tracking_confidence=config.min_tracking_confidence,
+        )
         self._drawing = mp.solutions.drawing_utils
         self._drawing_styles = mp.solutions.drawing_styles
         self._capture = self._open_capture()
@@ -342,8 +210,6 @@ class PoseTracker:
         lines = [
             f"FPS: {self._fps:.1f}",
             f"Frame: {self._frame_index}",
-            f"Backend: {self._backend.actual_backend}",
-            f"Compute: {self._backend.actual_delegate.upper()}",
             f"Status: {status}",
         ]
         y = 28
@@ -362,13 +228,14 @@ class PoseTracker:
             now = time.time()
             self._update_fps(now)
 
-            landmarks, draw_landmarks = self._backend.process(frame, int(now * 1000))
-            tracked = landmarks is not None
+            rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+            result = self._pose.process(rgb_frame)
+            tracked = result.pose_landmarks is not None
 
             if tracked:
                 self._drawing.draw_landmarks(
                     frame,
-                    draw_landmarks,
+                    result.pose_landmarks,
                     self._mp_pose.POSE_CONNECTIONS,
                     landmark_drawing_spec=self._drawing_styles.get_default_pose_landmarks_style(),
                 )
@@ -377,7 +244,7 @@ class PoseTracker:
                         frame_index=self._frame_index,
                         fps=self._fps,
                         timestamp=now,
-                        landmarks=landmarks,
+                        landmarks=result.pose_landmarks.landmark,
                     )
 
             self._draw_overlay(frame, tracked=tracked)
@@ -394,7 +261,7 @@ class PoseTracker:
         return 0
 
     def close(self) -> None:
-        self._backend.close()
+        self._pose.close()
         self._capture.release()
         if self._video_writer is not None:
             self._video_writer.release()
@@ -416,26 +283,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--height", type=int, default=None, help="Requested capture height for webcam input.")
     parser.add_argument("--fps", type=int, default=None, help="Requested capture FPS for webcam input.")
     parser.add_argument(
-        "--compute-device",
-        choices=("cpu", "gpu"),
-        default=None,
-        help="High-level compute selection. Maps to CPU or GPU tracking defaults.",
-    )
-    parser.add_argument("--backend", choices=("solutions", "tasks"), default=None, help="MediaPipe backend.")
-    parser.add_argument("--delegate", choices=("cpu", "gpu"), default=None, help="Compute device for the backend.")
-    parser.add_argument("--model-path", type=Path, default=None, help="MediaPipe .task model path for tasks backend.")
-    parser.add_argument(
-        "--gpu-fallback-to-cpu",
-        action=argparse.BooleanOptionalAction,
-        default=None,
-        help="Fallback to CPU if GPU is unavailable for the selected backend.",
-    )
-    parser.add_argument(
         "--model-complexity",
         type=int,
         choices=(0, 1, 2),
         default=None,
-        help="MediaPipe pose model complexity for the solutions backend.",
+        help="MediaPipe pose model complexity.",
     )
     parser.add_argument(
         "--min-detection-confidence",
@@ -451,12 +303,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--output", type=Path, default=None, help="Optional path to save an annotated MP4 video.")
     parser.add_argument("--log-csv", type=Path, default=None, help="Optional path to save per-frame landmarks as CSV.")
-    parser.add_argument(
-        "--no-display",
-        action=argparse.BooleanOptionalAction,
-        default=None,
-        help="Run without opening a preview window.",
-    )
+    parser.add_argument("--no-display", action="store_true", default=None, help="Run without opening a preview window.")
     return parser
 
 
@@ -468,12 +315,7 @@ def main() -> int:
         print(f"Config error: {exc}", file=sys.stderr)
         return 2
 
-    try:
-        tracker = PoseTracker(config)
-    except (OSError, RuntimeError, ValueError) as exc:
-        print(f"Startup error: {exc}", file=sys.stderr)
-        return 3
-
+    tracker = PoseTracker(config)
     try:
         return tracker.run()
     finally:
