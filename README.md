@@ -34,6 +34,10 @@ python src/test.py --config config\camera.json
 python src/test.py --output output\pose_tracking.mp4
 ```
 
+## Hand Counter
+
+The app now shows a right-hand vertical counter from `0` to `100`. Raising your right hand increases the value toward `100`, and lowering it decreases the value toward `0`.
+
 ## Extend controls
 
 Runtime orchestration now lives in [src/pose_tracker/app.py](/c:/Users/spidy/Documents/visual%20studio%20code/gait%20analysis/src/pose_tracker/app.py), pose estimation in [src/pose_tracker/pose.py](/c:/Users/spidy/Documents/visual%20studio%20code/gait%20analysis/src/pose_tracker/pose.py), config loading in [src/pose_tracker/config.py](/c:/Users/spidy/Documents/visual%20studio%20code/gait%20analysis/src/pose_tracker/config.py), and interactive controls in [src/pose_tracker/controls](/c:/Users/spidy/Documents/visual%20studio%20code/gait%20analysis/src/pose_tracker/controls).

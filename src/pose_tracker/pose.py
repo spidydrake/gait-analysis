@@ -15,6 +15,8 @@ class PoseFrame:
     landmarks: object | None
     raw_landmarks: object | None
     hand_positions: list[tuple[int, int]]
+    left_hand_position: Optional[tuple[int, int]]
+    right_hand_position: Optional[tuple[int, int]]
 
 
 class PoseEstimator:
@@ -40,14 +42,31 @@ class PoseEstimator:
                 landmarks=None,
                 raw_landmarks=None,
                 hand_positions=[],
+                left_hand_position=None,
+                right_hand_position=None,
             )
 
         landmarks = result.pose_landmarks.landmark
+        left_hand_position = self._extract_hand_position(
+            landmarks,
+            frame.shape,
+            self._mp_pose.PoseLandmark.LEFT_INDEX,
+            self._mp_pose.PoseLandmark.LEFT_WRIST,
+        )
+        right_hand_position = self._extract_hand_position(
+            landmarks,
+            frame.shape,
+            self._mp_pose.PoseLandmark.RIGHT_INDEX,
+            self._mp_pose.PoseLandmark.RIGHT_WRIST,
+        )
+        hand_positions = [hand for hand in (left_hand_position, right_hand_position) if hand is not None]
         return PoseFrame(
             tracked=True,
             landmarks=landmarks,
             raw_landmarks=result.pose_landmarks,
-            hand_positions=self._extract_hand_positions(landmarks, frame.shape),
+            hand_positions=hand_positions,
+            left_hand_position=left_hand_position,
+            right_hand_position=right_hand_position,
         )
 
     def draw(self, frame, pose_frame: PoseFrame) -> None:
@@ -78,17 +97,5 @@ class PoseEstimator:
                 return x, y
         return None
 
-    def _extract_hand_positions(self, landmarks, frame_shape) -> list[tuple[int, int]]:
-        hands: list[tuple[int, int]] = []
-        for primary, fallback in (
-            (self._mp_pose.PoseLandmark.LEFT_INDEX, self._mp_pose.PoseLandmark.LEFT_WRIST),
-            (self._mp_pose.PoseLandmark.RIGHT_INDEX, self._mp_pose.PoseLandmark.RIGHT_WRIST),
-        ):
-            hand = self._extract_hand_position(landmarks, frame_shape, primary, fallback)
-            if hand is not None:
-                hands.append(hand)
-        return hands
-
     def close(self) -> None:
         self._pose.close()
-
