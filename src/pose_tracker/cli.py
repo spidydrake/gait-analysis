@@ -26,7 +26,7 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         choices=(0, 1, 2),
         default=None,
-        help="MediaPipe pose model complexity.",
+        help="Legacy Solutions setting kept for compatibility. Use --pose-model-path to pick the Tasks model.",
     )
     parser.add_argument(
         "--min-detection-confidence",
@@ -47,6 +47,24 @@ def build_parser() -> argparse.ArgumentParser:
         help="Mirror the camera horizontally before tracking and drawing.",
     )
     parser.add_argument("--output", type=Path, default=None, help="Optional path to save an annotated MP4 video.")
+    parser.add_argument(
+        "--delegate",
+        choices=("cpu", "gpu"),
+        default=None,
+        help="MediaPipe Tasks compute delegate. GPU falls back to CPU if unavailable.",
+    )
+    parser.add_argument(
+        "--pose-model-path",
+        type=Path,
+        default=None,
+        help="Path to the MediaPipe Tasks pose landmarker model (.task).",
+    )
+    parser.add_argument(
+        "--hand-model-path",
+        type=Path,
+        default=None,
+        help="Path to the MediaPipe Tasks hand landmarker model (.task).",
+    )
     parser.add_argument(
         "--no-display",
         action=argparse.BooleanOptionalAction,

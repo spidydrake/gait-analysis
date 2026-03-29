@@ -60,12 +60,15 @@ class PoseTrackerApp:
                 self._dt = elapsed
         self._last_frame_time = now
 
-    def _draw_overlay(self, frame, tracked: bool) -> None:
+    def _draw_overlay(self, frame, pose_tracked: bool, hand_tracked: bool, hand_points: int) -> None:
+        tracked = pose_tracked or hand_tracked
         color = (0, 220, 0) if tracked else (0, 0, 255)
         lines = [
             f"FPS: {self._fps:.1f}",
             f"Frame: {self._frame_index}",
-            f"Status: {'Tracking' if tracked else 'No pose detected'}",
+            f"Status: {'Tracking' if tracked else 'No body or hands detected'}",
+            f"Pose: {'On' if pose_tracked else 'Off'} | Hands: {'On' if hand_tracked else 'Off'}",
+            f'Hand points: {hand_points}',
             f"Circle weight: {self.config.physics_circle.weight:.1f}",
         ]
         y = 28
@@ -73,8 +76,8 @@ class PoseTrackerApp:
             cv2.putText(frame, line, (12, y), cv2.FONT_HERSHEY_SIMPLEX, 0.7, color, 2)
             y += 28
 
-    def _process_frame(self, frame, timestamp: float) -> None:
-        pose_frame = self._pose_estimator.process(frame)
+    def _process_frame(self, frame, timestamp_ms: int) -> None:
+        pose_frame = self._pose_estimator.process(frame, timestamp_ms)
 
         for control in self._controls:
             control.update(frame.shape, pose_frame, self._dt)
@@ -84,7 +87,12 @@ class PoseTrackerApp:
         for control in self._controls:
             control.draw(frame)
 
-        self._draw_overlay(frame, tracked=pose_frame.tracked)
+        self._draw_overlay(
+            frame,
+            pose_tracked=pose_frame.pose_tracked,
+            hand_tracked=pose_frame.hand_tracked,
+            hand_points=len(pose_frame.all_hand_positions),
+        )
 
     def run(self) -> int:
         window_name = "MediaPipe Pose Tracker"
@@ -98,7 +106,7 @@ class PoseTrackerApp:
             self._update_timing(now)
             if self.config.flip_camera:
                 frame = cv2.flip(frame, 1)
-            self._process_frame(frame, now)
+            self._process_frame(frame, timestamp_ms=time.monotonic_ns() // 1_000_000)
 
             if self._video_writer is not None:
                 self._video_writer.write(frame)

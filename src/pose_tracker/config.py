@@ -8,6 +8,7 @@ from typing import Optional
 
 
 VideoSource = int | str
+DelegateName = str
 DEFAULT_CONFIG_PATH = Path("config/camera.json")
 DEFAULTS = {
     "source": 0,
@@ -20,6 +21,9 @@ DEFAULTS = {
     "flip_camera": False,
     "no_display": False,
     "output": None,
+    "delegate": "cpu",
+    "pose_model_path": "models/pose_landmarker_full.task",
+    "hand_model_path": "models/hand_landmarker.task",
     "circle_radius": 14,
     "circle_weight": 1.5,
     "circle_gravity": 900.0,
@@ -45,6 +49,21 @@ def coerce_path(value: object) -> Optional[Path]:
     if isinstance(value, str):
         return Path(value)
     raise ValueError(f"Unsupported path value: {value!r}")
+
+
+def coerce_required_path(value: object, *, field_name: str) -> Path:
+    path = coerce_path(value)
+    if path is None:
+        raise ValueError(f"Missing required path for {field_name}.")
+    return path
+
+
+def coerce_delegate(value: object) -> DelegateName:
+    if isinstance(value, str):
+        delegate = value.strip().lower()
+        if delegate in {"cpu", "gpu"}:
+            return delegate
+    raise ValueError(f"Unsupported delegate value: {value!r}")
 
 
 def load_config_file(path: Path) -> dict[str, object]:
@@ -82,6 +101,9 @@ class TrackerConfig:
     flip_camera: bool
     no_display: bool
     output: Optional[Path]
+    delegate: DelegateName
+    pose_model_path: Path
+    hand_model_path: Path
     physics_circle: PhysicsCircleConfig
 
 
@@ -99,6 +121,9 @@ def build_runtime_config(args: argparse.Namespace) -> TrackerConfig:
         "flip_camera": args.flip_camera,
         "no_display": args.no_display,
         "output": args.output,
+        "delegate": args.delegate,
+        "pose_model_path": args.pose_model_path,
+        "hand_model_path": args.hand_model_path,
         "circle_radius": args.circle_radius,
         "circle_weight": args.circle_weight,
         "circle_gravity": args.circle_gravity,
@@ -129,5 +154,8 @@ def build_runtime_config(args: argparse.Namespace) -> TrackerConfig:
         flip_camera=bool(merged["flip_camera"]),
         no_display=bool(merged["no_display"]),
         output=coerce_path(merged["output"]),
+        delegate=coerce_delegate(merged["delegate"]),
+        pose_model_path=coerce_required_path(merged["pose_model_path"], field_name="pose_model_path"),
+        hand_model_path=coerce_required_path(merged["hand_model_path"], field_name="hand_model_path"),
         physics_circle=physics_circle,
     )
